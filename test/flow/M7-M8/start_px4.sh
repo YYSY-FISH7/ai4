@@ -5,7 +5,12 @@
 # 用法（在仓库根或任意目录）：
 #   bash test/flow/M7-M8/start_px4.sh                        # 雷达模式（默认）
 #   bash test/flow/M7-M8/start_px4.sh --model-path <模型路径>  # 完整雷达+视觉
-#   bash test/flow/M7-M8/start_px4.sh --gui                    # 开 Gazebo GUI
+#   bash test/flow/M7-M8/start_px4.sh --gui                    # 开 Gazebo 界面 + 传感器查看器（兼容等价）
+#   bash test/flow/M7-M8/start_px4.sh --gazebo-gui             # 只开 Gazebo 界面
+#   bash test/flow/M7-M8/start_px4.sh --viewer                 # 只开传感器查看器
+#   bash test/flow/M7-M8/start_px4.sh --mpc-xy-vel-max 2.0     # 限制水平最大速度(m/s)
+#   bash test/flow/M7-M8/start_px4.sh --sim-gnss-height-accuracy          # 用 GNSS 高度精度配置（改善高度估计）
+#   bash test/flow/M7-M8/start_px4.sh --ekf2-gnd-eff-dz 0.1               # 设气压地效死区(m)，可与上面共存
 #
 # 说明：
 #   - 启动前先停掉已在运行的 PX4 场景，再启动一个全新实例；
@@ -20,12 +25,20 @@ export DISPLAY="${DISPLAY:-:0}"
 
 MODE="radar-only"
 MODEL_PATH=""
-GUI_FLAG=""
+GUI_ARGS=""
+MPC_ARG=""
+GNSS_ARG=""
+GND_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --model-path) MODEL_PATH="$2"; MODE="model"; shift ;;
     --radar-only) MODE="radar-only" ;;
-    --gui) GUI_FLAG="--gui" ;;
+    --gui) GUI_ARGS="$GUI_ARGS --gui" ;;
+    --gazebo-gui) GUI_ARGS="$GUI_ARGS --gazebo-gui" ;;
+    --viewer) GUI_ARGS="$GUI_ARGS --viewer" ;;
+    --mpc-xy-vel-max) MPC_ARG="--mpc-xy-vel-max $2"; shift ;;
+    --sim-gnss-height-accuracy) GNSS_ARG="--sim-gnss-height-accuracy" ;;
+    --ekf2-gnd-eff-dz) GND_ARG="--ekf2-gnd-eff-dz $2"; shift ;;
     *) echo "未知参数: $1" >&2; exit 2 ;;
   esac
   shift
@@ -38,36 +51,72 @@ stop_scene() {
   pkill -f "start_px4_sitl.sh" 2>/dev/null || true
   pkill -f "px4_session.py" 2>/dev/null || true
   pkill -f "px4_flight.py" 2>/dev/null || true
+  pkill -f "roslaunch.*uav_sim" 2>/dev/null || true
   sleep 6
-  # 降落清理较慢，超时后强杀
+  # 降落清理较慢，超时后强杀；含 roslaunch/业务节点/rosmaster，避免端口残留
   pkill -9 -f "px4_session.py" 2>/dev/null || true
   pkill -9 -f "px4_flight.py" 2>/dev/null || true
-  pkill -9 -f "gzserver" 2>/dev/null || true
+  pkill -9 -f "roslaunch.*uav_sim" 2>/dev/null || true
+  pkill -9 -f "uav_tracking/scripts/" 2>/dev/null || true
+  pkill -9 -f "rosmaster" 2>/dev/null || true
+  pkill -9 -f "mavros_node" 2>/dev/null || true
+  pkill -9 -x gzserver 2>/dev/null || true
+  pkill -9 -x gzclient 2>/dev/null || true
   pkill -9 -f "bin/px4" 2>/dev/null || true
   pkill -9 -f "sitl_gazebo" 2>/dev/null || true
   sleep 3
 }
 trap 'echo; echo "[start_px4] 停止 PX4 场景..."; stop_scene' EXIT INT TERM
 
-# ---- 0. 停掉已有 PX4 场景（若有）----
-if pgrep -f "px4_session.py" >/dev/null 2>&1; then
-  echo "[start_px4] 检测到已有 PX4 场景，先停止..."
+# ---- 0. 检查残留 PID，有则先清理 ----
+STALE="$( { pgrep -f "start_px4_sitl.sh|px4_session.py|px4_flight.py|roslaunch.*uav_sim|rosmaster|mavros_node|bin/px4|sitl_gazebo|uav_tracking/scripts/|figure_eight_target|ray_cloud_bridge" 2>/dev/null || true; pgrep -x gzserver 2>/dev/null || true; pgrep -x gzclient 2>/dev/null || true; } | sort -u )"
+if [ -n "$STALE" ]; then
+  echo "[start_px4] 检测到残留进程 PID：$(echo "$STALE" | tr '\n' ' ')"
+  echo "[start_px4] 先清理残留..."
   stop_scene
+else
+  echo "[start_px4] 未检测到残留进程。"
+fi
+
+# ---- 0b. 端口占用自检（清理后仍被占则按 PID 强杀）----
+BUSY="$( { ss -ltnp 2>/dev/null | grep -E ':11357|:11358|:4560' || true; ss -lunp 2>/dev/null | grep -E ':14540|:14580' || true; } )"
+if [ -n "$BUSY" ]; then
+  echo "[start_px4] 警告：端口仍被占用，尝试强制清理：" >&2
+  echo "$BUSY" | sed 's/^/    /' >&2
+  BUSY_PIDS="$(echo "$BUSY" | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u | tr '\n' ' ' || true)"
+  if [ -n "$BUSY_PIDS" ]; then
+    kill -9 $BUSY_PIDS 2>/dev/null || true
+  fi
+  sleep 1
 fi
 
 # ---- 1. 记录旧 run 目录，用于区分新实例 ----
 OLD_RUN="$(ls -td "$REPO"/data/px4_sitl/20*/ 2>/dev/null | head -1)"
 
 # ---- 2. 启动全新 PX4 场景 ----
-echo "[start_px4] 启动 PX4 场景（mode=$MODE${GUI_FLAG:+ gui}）..."
-if [ "$MODE" = "model" ]; then
-  nohup bash catkin_ws/src/uav_sim/scripts/start_px4_sitl.sh \
-    --mode business --model-path "$MODEL_PATH" $GUI_FLAG \
-    > "$LOG_DIR/px4_start.log" 2>&1 &
-else
-  nohup bash catkin_ws/src/uav_sim/scripts/start_px4_sitl.sh \
-    --mode business --radar-only $GUI_FLAG \
-    > "$LOG_DIR/px4_start.log" 2>&1 &
+launch_scene() {
+  rm -f "$LOG_DIR/px4_start.log"
+  if [ "$MODE" = "model" ]; then
+    nohup bash catkin_ws/src/uav_sim/scripts/start_px4_sitl.sh \
+      --mode business --model-path "$MODEL_PATH" $GUI_ARGS $MPC_ARG $GNSS_ARG $GND_ARG \
+      > "$LOG_DIR/px4_start.log" 2>&1 &
+  else
+    nohup bash catkin_ws/src/uav_sim/scripts/start_px4_sitl.sh \
+      --mode business --radar-only $GUI_ARGS $MPC_ARG $GNSS_ARG $GND_ARG \
+      > "$LOG_DIR/px4_start.log" 2>&1 &
+  fi
+}
+
+echo "[start_px4] 启动 PX4 场景（mode=$MODE${GUI_ARGS:+ gui:$GUI_ARGS}）..."
+launch_scene
+
+# 启动后若因端口占用失败（check_ports 报 Errno 98），清理残留后自动重试一次
+sleep 5
+if grep -q "Address already in use" "$LOG_DIR/px4_start.log" 2>/dev/null; then
+  echo "[start_px4] 检测到端口占用，清理残留后重试启动..."
+  stop_scene
+  OLD_RUN="$(ls -td "$REPO"/data/px4_sitl/20*/ 2>/dev/null | head -1)"
+  launch_scene
 fi
 
 # ---- 3. 等待新 run 目录生成 + 起飞进入 BUSINESS ----
