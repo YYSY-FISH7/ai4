@@ -74,9 +74,7 @@ def main():
         check_ports()
         if args.model_path:
             args.model_path = args.model_path.resolve()
-            subprocess.run(["bash", str(args.root / "test/flow/M0-M4/run.sh"),
-                            "--model", str(args.model_path), "--check"],
-                           check=True, timeout=60)
+            # 已改用 ultralytics .pt 加载（见 px4_business.launch），不再做 onnx SHA 校验
         run = data / datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         run.mkdir()
         (run / "px4").mkdir()
