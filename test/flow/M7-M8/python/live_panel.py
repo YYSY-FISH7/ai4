@@ -42,6 +42,7 @@ from geometry_msgs.msg import PoseStamped
 from mavros_msgs.msg import PositionTarget
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
+from uav_tracking.msg import Detections
 
 # --- 窗口与话题 ---
 WIDTH, HEIGHT = 1280, 720
@@ -51,6 +52,7 @@ TOPIC_VISUAL = "/ctrl/visual"
 TOPIC_STATE = "/state"
 TOPIC_SETPOINT = "/mavros/setpoint_raw/local"
 TOPIC_TRUTH = "/target/ground_truth/pose"
+TOPIC_DETECTIONS = "/detections"
 
 # --- 状态/通道编码 ---
 STATE_CODES = {"RADAR_GUIDE": 0, "VISUAL_LOCK": 1, "SEARCH/RTH": 2}
@@ -94,6 +96,9 @@ class LivePanel:
         self.radar_cmd = None        # {"x","y","z"}
         self.visual_cmd = None       # {"vx","vy","vz","yaw_rate"}
         self.truth = None            # {"x","y","z"} 目标机真值（world）
+        self.detection = None        # {"conf","area"} 最新检测：置信度 + bbox 像素面积
+        self.consecutive = 0         # 连续检测到目标的帧数
+        self.frame_w, self.frame_h = 640, 480  # 画面分辨率（从调试图更新）
         self.last_state = None       # int
         self.last_channel = None     # int
 
@@ -106,6 +111,7 @@ class LivePanel:
         self.radar_times = deque(maxlen=1000)
         self.visual_times = deque(maxlen=1000)
         self.setpoint_times = deque(maxlen=1000)
+        self.detections_times = deque(maxlen=1000)
         self.state_count = 0
 
         rospy.Subscriber(TOPIC_DEBUG, Image, self.on_debug, queue_size=1)
@@ -113,6 +119,7 @@ class LivePanel:
         rospy.Subscriber(TOPIC_VISUAL, PositionTarget, self.on_visual, queue_size=1)
         rospy.Subscriber(TOPIC_STATE, String, self.on_state, queue_size=20)
         rospy.Subscriber(TOPIC_TRUTH, PoseStamped, self.on_truth, queue_size=1)
+        rospy.Subscriber(TOPIC_DETECTIONS, Detections, self.on_detections, queue_size=1)
         rospy.Subscriber(TOPIC_SETPOINT, PositionTarget,
                          self.on_setpoint, queue_size=200)
 
@@ -127,6 +134,7 @@ class LivePanel:
             return
         with self.lock:
             self.debug_image = img.copy()
+            self.frame_h, self.frame_w = img.shape[:2]
             self.debug_times.append(self.wall())
 
     def on_radar(self, msg):
@@ -155,6 +163,19 @@ class LivePanel:
                 "y": float(msg.pose.position.y),
                 "z": float(msg.pose.position.z),
             }
+
+    def on_detections(self, msg):
+        with self.lock:
+            self.detections_times.append(self.wall())
+            if msg.targets:
+                t = msg.targets[0]
+                x, y, w, h = t.bbox
+                self.detection = {"conf": float(t.confidence),
+                                  "area": float(w) * float(h)}
+                self.consecutive += 1
+            else:
+                self.detection = None
+                self.consecutive = 0
 
     def on_state(self, msg):
         now = self.wall()
@@ -226,6 +247,9 @@ class LivePanel:
             radar_cmd = None if self.radar_cmd is None else dict(self.radar_cmd)
             visual_cmd = None if self.visual_cmd is None else dict(self.visual_cmd)
             truth = None if self.truth is None else dict(self.truth)
+            detection = None if self.detection is None else dict(self.detection)
+            consecutive = self.consecutive
+            frame_w, frame_h = self.frame_w, self.frame_h
             last_state = self.last_state
             last_channel = self.last_channel
             state_history = list(self.state_history)
@@ -235,6 +259,7 @@ class LivePanel:
             radar_times = list(self.radar_times)
             visual_times = list(self.visual_times)
             setpoint_times = list(self.setpoint_times)
+            detections_times = list(self.detections_times)
 
         now = self.wall()
         window = self.args.window
@@ -270,7 +295,7 @@ class LivePanel:
         cv2.putText(frame, "MUX INPUT COMMANDS", (700, 82),
                     cv2.FONT_HERSHEY_SIMPLEX, .6, (235, 235, 235), 1, cv2.LINE_AA)
 
-        y = 130
+        y = 108
         cv2.putText(frame, "/ctrl/radar (position)", (700, y),
                     cv2.FONT_HERSHEY_SIMPLEX, .55, (80, 230, 255), 1, cv2.LINE_AA)
         y += 30
@@ -288,7 +313,7 @@ class LivePanel:
                         cv2.FONT_HERSHEY_SIMPLEX, .5, (130, 130, 130), 1, cv2.LINE_AA)
             y += 26
 
-        y += 20
+        y += 16
         cv2.putText(frame, "/ctrl/visual (velocity)", (700, y),
                     cv2.FONT_HERSHEY_SIMPLEX, .55, (100, 255, 120), 1, cv2.LINE_AA)
         y += 30
@@ -306,6 +331,33 @@ class LivePanel:
             cv2.putText(frame, "  -- no data --", (700, y),
                         cv2.FONT_HERSHEY_SIMPLEX, .5, (130, 130, 130), 1, cv2.LINE_AA)
             y += 26
+
+        # ---- 检测信息（M4）----
+        y += 16
+        cv2.putText(frame, "DETECTION (M4)", (700, y),
+                    cv2.FONT_HERSHEY_SIMPLEX, .55, (200, 160, 255), 1, cv2.LINE_AA)
+        y += 26
+        if detection is not None:
+            area_frac = detection["area"] / (frame_w * frame_h)
+            cv2.putText(frame, "  conf = %.3f" % detection["conf"], (700, y),
+                        cv2.FONT_HERSHEY_SIMPLEX, .5, (225, 225, 225), 1, cv2.LINE_AA)
+            y += 22
+            cv2.putText(frame, "  bbox = %.2f%% of frame" % (area_frac * 100.0), (700, y),
+                        cv2.FONT_HERSHEY_SIMPLEX, .5, (225, 225, 225), 1, cv2.LINE_AA)
+            y += 22
+            cv2.putText(frame, "  consecutive = %d frames" % consecutive, (700, y),
+                        cv2.FONT_HERSHEY_SIMPLEX, .5, (225, 225, 225), 1, cv2.LINE_AA)
+            y += 22
+        else:
+            cv2.putText(frame, "  conf = X", (700, y),
+                        cv2.FONT_HERSHEY_SIMPLEX, .5, (130, 130, 130), 1, cv2.LINE_AA)
+            y += 22
+            cv2.putText(frame, "  bbox = X", (700, y),
+                        cv2.FONT_HERSHEY_SIMPLEX, .5, (130, 130, 130), 1, cv2.LINE_AA)
+            y += 22
+            cv2.putText(frame, "  consecutive = X", (700, y),
+                        cv2.FONT_HERSHEY_SIMPLEX, .5, (130, 130, 130), 1, cv2.LINE_AA)
+            y += 22
 
         # 当前状态 / 放行通道
         state_txt = STATE_NAMES.get(last_state, "?") if last_state is not None else "?"
@@ -340,11 +392,11 @@ class LivePanel:
         cv2.putText(
             frame,
             "state=%s channel=%s | debug %.1fHz | radar %.1fHz | visual %.1fHz | "
-            "setpoint %.1fHz | state_msgs=%d" % (
+            "setpoint %.1fHz | det %.1fHz | state_msgs=%d" % (
                 state_txt, ch_txt,
                 recent_rate(debug_times, now), recent_rate(radar_times, now),
                 recent_rate(visual_times, now), recent_rate(setpoint_times, now),
-                state_count),
+                recent_rate(detections_times, now), state_count),
             (140, 32), cv2.FONT_HERSHEY_SIMPLEX, .5, (225, 225, 225), 1, cv2.LINE_AA)
 
         return frame

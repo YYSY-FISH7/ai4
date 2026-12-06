@@ -113,6 +113,7 @@ class Track:
     velocity: Tuple[float, float, float]
     covariance: Tuple[float, ...]
     age: int
+    stamp: float = 0.0
 
 
 @dataclass

@@ -65,6 +65,7 @@ def tracks_from_msg(msg):
             velocity=tuple(float(value) for value in item.velocity),
             covariance=tuple(float(value) for value in item.covariance),
             age=int(item.age),
+            stamp=float(item.stamp.to_sec()),
         )
         for item in msg.tracks
     ]
@@ -80,9 +81,13 @@ def pose_from_msg(msg):
     )
 
 
-def position_command_to_position_target(command: PositionCommand) -> PositionTarget:
-    """将纯 ``PositionCommand`` 转换为 ROS ``PositionTarget``。"""
+def position_command_to_position_target(command: PositionCommand, stamp=None) -> PositionTarget:
+    """将纯 ``PositionCommand`` 转换为 ROS ``PositionTarget``。
+
+    ``stamp`` 为数据源时刻（雷达扫描时刻）；缺省时用当前时刻。
+    """
     msg = PositionTarget()
+    msg.header.stamp = stamp if stamp is not None else rospy.Time.now()
     msg.coordinate_frame = int(command.coordinate_frame)
     msg.type_mask = int(command.type_mask)
     msg.position.x, msg.position.y, msg.position.z = (float(value) for value in command.position)
@@ -123,6 +128,7 @@ class NavigatorNode:
         self._last_valid_time = None
         self._current_pose = None
         self._last_waypoint = None
+        self._track_stamp = None
 
         self.pub = rospy.Publisher(TOPIC_OUTPUT, PositionTarget, queue_size=QUEUE_SIZE)
         rospy.Subscriber(TOPIC_TRACKS, TrackArray, self.on_tracks, queue_size=QUEUE_SIZE)
@@ -141,6 +147,7 @@ class NavigatorNode:
         self._tracks = tracks
         if tracks:
             self._last_valid_time = rospy.Time.now()
+            self._track_stamp = rospy.Time.from_sec(tracks[0].stamp)
 
     def on_pose(self, msg):
         self._current_pose = pose_from_msg(msg)
@@ -163,7 +170,9 @@ class NavigatorNode:
             # 只有长时丢失需要当前位置；无位姿时不伪造悬停点。
             return
         self._last_waypoint = command
-        self.pub.publish(position_command_to_position_target(command))
+        # 有航迹时透传数据源时刻（扫描时刻）；无航迹（hover/重发）用当前时刻。
+        stamp = self._track_stamp if self._tracks else rospy.Time.now()
+        self.pub.publish(position_command_to_position_target(command, stamp))
 
 
 def main():

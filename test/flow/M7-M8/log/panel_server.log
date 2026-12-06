@@ -1,0 +1,12 @@
+Traceback (most recent call last):
+  File "test/flow/M7-M8/ui/panel_server.py", line 464, in <module>
+    sys.exit(main())
+  File "test/flow/M7-M8/ui/panel_server.py", line 450, in main
+    server = ThreadingHTTPServer((args.host, args.port), PanelHandler)
+  File "/usr/lib/python3.8/socketserver.py", line 452, in __init__
+    self.server_bind()
+  File "/usr/lib/python3.8/http/server.py", line 138, in server_bind
+    socketserver.TCPServer.server_bind(self)
+  File "/usr/lib/python3.8/socketserver.py", line 466, in server_bind
+    self.socket.bind(self.server_address)
+OSError: [Errno 98] Address already in use

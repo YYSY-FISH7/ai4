@@ -43,6 +43,7 @@ def track_state_to_track(track_state: TrackState) -> Track:
         velocity=tuple(float(value) for value in track_state.state[3:6]),
         covariance=tuple(float(value) for value in track_state.cov.reshape(-1)),
         age=int(track_state.age),
+        stamp=float(track_state.last_update),
     )
 
 

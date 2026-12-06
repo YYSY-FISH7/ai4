@@ -66,6 +66,7 @@ def tracks_to_msg(tracks):
         item.velocity = [float(value) for value in track.velocity]
         item.covariance = [float(value) for value in track.covariance]
         item.age = int(track.age)
+        item.stamp = rospy.Time.from_sec(float(track.stamp))
         out.tracks.append(item)
     return out
 

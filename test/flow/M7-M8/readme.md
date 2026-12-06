@@ -39,13 +39,21 @@ M0 如需一并停，按脚本提示执行 `pkill -f start_mounted_radar.sh`。
 ## 一键启动（PX4 场景，能真控制飞机）
 
 ```bash
-bash test/flow/M7-M8/start_px4.sh                        # 雷达模式（默认）
+bash test/flow/M7-M8/start_px4.sh                        # 雷达模式（默认）+ Web 面板
 bash test/flow/M7-M8/start_px4.sh --model-path <模型路径>  # 完整雷达+视觉
-bash test/flow/M7-M8/start_px4.sh --gui                    # 开 Gazebo GUI
+bash test/flow/M7-M8/start_px4.sh --gui                    # 额外开 Gazebo 界面 + 传感器查看器
+bash test/flow/M7-M8/start_px4.sh --panel python           # 可视化换回 OpenCV 窗口（live_panel.py）
+bash test/flow/M7-M8/start_px4.sh --panel none             # 不起任何可视化
 ```
 
-脚本自动完成：启动 PX4 SITL（内置 M7/M8 及全部上游节点）→ 等待起飞进入 BUSINESS →
-启动可视化。退出可视化窗口自动停 PX4 场景。
+脚本自动完成：启动 PX4 SITL（内置 M7/M8 及全部上游节点，**GUI 关闭**）→ 等待起飞进入
+BUSINESS → 启动 Web 可视化并等待浏览器上报页面已加载 → 再打开 Gazebo 界面 /
+传感器查看器。按 `Ctrl+C` 退出，同时停掉可视化、Gazebo 与 PX4 场景。
+
+面板参数：`--panel web|python|none`（默认 web）、`--panel-port 8090`、`--no-browser`。
+Web 面板自身也有降载开关（画面卡时用）：
+`--sse-hz 10 --stream-hz 6 --jpeg-quality 60`，例如
+`/usr/bin/python3 test/flow/M7-M8/ui/panel_server.py --port 8090 --sse-hz 10 --stream-hz 6`。
 
 ## 启动方法（三个终端，手动）
 
