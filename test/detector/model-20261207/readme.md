@@ -42,3 +42,9 @@ python3 -B test/detector/model-20261207/python/evaluate_far.py \
 固定930训练图、327验证图、379测试图，2034条加权训练路径；实际4轮，验证选择第1轮。预检一度缺少box默认配置，修正后再训练；正式指导项、梯度检查记录在`teacher-telemetry.jsonl`与`loss-preflight.json`。没有消融实验，不单独断言收益原因。原9970项模型/数据锁定文件的哈希检查不变。
 
 原M5不变，ID重建限制不在本轮模型训练中被解决。原有单元测试的旧历史通过数字不冒充本轮新运行结果；本次提交所需的轻量回归日志独立记录。
+
+## 本次发布检查结果
+
+`regression.log/xml`记录104项通过、零失败/跳过和5条原有警告。`release-verification.json`记录9项公开附件真实回下载及大小/SHA核对；`public-archive-member-verification.json`记录3277项数据和249项证据的内部SHA核验。
+
+`ubuntu-public-download-check.json`与`ubuntu-public-download.log`是原VM在线连接拒绝的失败记录，不写成下载通过。`ubuntu-manual-transfer-preflight.json`与`ubuntu-manual-transfer-preflight.log`记录把公开回下载原件传入隔离目录后的实际SHA检查、重复跳过和ONNX入口预检通过；不代表新仿真实验或队友VM部署已成功。网络受限时的手动放置方法见模型更新说明。
